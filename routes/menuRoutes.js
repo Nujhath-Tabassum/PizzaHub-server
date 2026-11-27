@@ -1,5 +1,7 @@
 import express from "express";
 import { getDB } from "../config/db.js";
+import { ObjectId } from "mongodb";
+import { verifyToken } from "../middleware/verifyToken.js";
 
 const router = express.Router();
 
@@ -87,6 +89,50 @@ router.get("/", async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Failed to retrieve menu items.",
+    });
+  }
+});
+
+router.get("/:id", verifyToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid menu item ID.",
+      });
+    }
+
+    const db = getDB();
+
+    const item = await db.collection("menuItems").findOne({
+      _id: new ObjectId(id),
+      status: "approved",
+      isAvailable: true,
+    });
+
+    if (!item) {
+      return res.status(404).json({
+        success: false,
+        message: "Menu item not found.",
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      item: {
+        ...item,
+        _id: item._id.toString(),
+        vendorId: item.vendorId?.toString(),
+      },
+    });
+  } catch (error) {
+    console.error("Get Menu Item Error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to retrieve menu item.",
     });
   }
 });
