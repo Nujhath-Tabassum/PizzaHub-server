@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-
+import adminRoutes from "./routes/adminRoutes.js";
 import { connectDB } from "./config/db.js";
 import menuRoutes from "./routes/menuRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
@@ -49,5 +49,7 @@ const startServer = async () => {
     process.exit(1);
   }
 };
+
+app.use("/api/admin", adminRoutes);
 
 startServer();
