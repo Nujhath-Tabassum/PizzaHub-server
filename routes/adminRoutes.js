@@ -397,4 +397,66 @@ router.get(
   }
 );
 
+// Block or Unblock a User
+router.patch(
+  "/users/:id/block",
+  verifyToken,
+  verifyRole("admin"),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { isBlocked } = req.body;
+
+      if (typeof isBlocked !== "boolean") {
+        return res.status(400).json({
+          success: false,
+          message: "isBlocked must be true or false.",
+        });
+      }
+
+      const idConditions = [{ _id: id }];
+
+      if (ObjectId.isValid(id)) {
+        idConditions.push({ _id: new ObjectId(id) });
+      }
+
+      const db = getDB();
+
+      const result = await db.collection("user").updateOne(
+        {
+          $or: idConditions,
+          role: { $in: ["customer", "vendor"] },
+        },
+        {
+          $set: {
+            isBlocked,
+            updatedAt: new Date(),
+          },
+        }
+      );
+
+      if (result.matchedCount === 0) {
+        return res.status(404).json({
+          success: false,
+          message: "Customer or vendor not found.",
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: isBlocked
+          ? "User blocked successfully."
+          : "User unblocked successfully.",
+      });
+    } catch (error) {
+      console.error("Admin Block User Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to update user status.",
+      });
+    }
+  }
+);
+
 export default router;
