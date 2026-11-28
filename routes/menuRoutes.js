@@ -3,8 +3,26 @@ import { getDB } from "../config/db.js";
 import { ObjectId } from "mongodb";
 import { verifyToken } from "../middleware/verifyToken.js";
 import { verifyRole } from "../middleware/verifyRole.js";
+import multer from "multer";
 
 const router = express.Router();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 15 * 1024 * 1024,
+    files: 5,
+  },
+  fileFilter: (req, file, callback) => {
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+    if (!allowedTypes.includes(file.mimetype)) {
+      return callback(new Error("Only JPG, PNG, and WEBP images are allowed."));
+    }
+
+    callback(null, true);
+  },
+});
 
 const escapeRegex = (value) => {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -76,6 +94,70 @@ const getVendor = async (db, userId) => {
 
   return users.findOne({ _id: userId });
 };
+
+// Upload menu item images to ImgBB
+router.post(
+  "/upload",
+  verifyToken,
+  verifyRole("vendor"),
+  upload.array("images", 5),
+  async (req, res) => {
+    try {
+      if (!req.files || req.files.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select at least one image.",
+        });
+      }
+
+      const apiKey = process.env.IMGBB_API_KEY;
+
+      if (!apiKey) {
+        return res.status(500).json({
+          success: false,
+          message: "Image upload configuration is missing.",
+        });
+      }
+
+      const imageUrls = [];
+
+      for (const file of req.files) {
+        const formData = new FormData();
+
+        formData.append("image", file.buffer.toString("base64"));
+
+        const response = await fetch(
+          `https://api.imgbb.com/1/upload?key=${apiKey}`,
+          {
+            method: "POST",
+            body: formData,
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error("ImgBB image upload failed.");
+        }
+
+        imageUrls.push(result.data.url);
+      }
+
+      res.status(200).json({
+        success: true,
+        message: "Images uploaded successfully.",
+        images: imageUrls,
+      });
+    } catch (error) {
+      console.error("Image Upload Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to upload images.",
+      });
+    }
+  }
+);
 
 // Get public menu items
 router.get("/", async (req, res) => {
