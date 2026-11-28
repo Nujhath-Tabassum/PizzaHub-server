@@ -175,6 +175,205 @@ router.get(
   }
 );
 
+// Get orders received by the logged-in vendor
+router.get(
+  "/vendor",
+  verifyToken,
+  verifyRole("vendor"),
+  async (req, res) => {
+    try {
+      const db = getDB();
+
+      const orders = await db
+        .collection("orders")
+        .find({
+          vendorId: req.user.id,
+        })
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      // Attach customer information to each order
+      const formattedOrders = await Promise.all(
+        orders.map(async (order) => {
+          let customer = null;
+
+          if (ObjectId.isValid(order.customerId)) {
+            customer = await db.collection("user").findOne({
+              _id: new ObjectId(order.customerId),
+            });
+          }
+
+          // Fallback in case the user ID is stored as a string
+          if (!customer) {
+            customer = await db.collection("user").findOne({
+              _id: order.customerId,
+            });
+          }
+
+          return {
+            ...order,
+            _id: order._id.toString(),
+            itemId: order.itemId?.toString(),
+            customer: customer
+              ? {
+                  name: customer.name || "",
+                  email: customer.email || "",
+                }
+              : null,
+          };
+        })
+      );
+
+      res.status(200).json({
+        success: true,
+        totalOrders: formattedOrders.length,
+        orders: formattedOrders,
+      });
+    } catch (error) {
+      console.error("Fetch Vendor Orders Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to fetch vendor orders.",
+      });
+    }
+  }
+);
+
+// Accept a pending order
+router.patch(
+  "/:id/accept",
+  verifyToken,
+  verifyRole("vendor"),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID.",
+        });
+      }
+
+      const db = getDB();
+      const ordersCollection = db.collection("orders");
+
+      const result = await ordersCollection.updateOne(
+        {
+          _id: new ObjectId(id),
+          vendorId: req.user.id,
+          status: "pending",
+        },
+        {
+          $set: {
+            status: "accepted",
+            acceptedAt: new Date(),
+          },
+        }
+      );
+
+      if (result.modifiedCount !== 1) {
+        const order = await ordersCollection.findOne({
+          _id: new ObjectId(id),
+          vendorId: req.user.id,
+        });
+
+        if (!order) {
+          return res.status(404).json({
+            success: false,
+            message: "Order not found.",
+          });
+        }
+
+        return res.status(409).json({
+          success: false,
+          message: "This order has already been processed.",
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: "Order accepted successfully.",
+      });
+    } catch (error) {
+      console.error("Accept Order Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to accept order.",
+      });
+    }
+  }
+);
+
+// Reject a pending order
+router.patch(
+  "/:id/reject",
+  verifyToken,
+  verifyRole("vendor"),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID.",
+        });
+      }
+
+      const db = getDB();
+      const ordersCollection = db.collection("orders");
+
+      const result = await ordersCollection.updateOne(
+        {
+          _id: new ObjectId(id),
+          vendorId: req.user.id,
+          status: "pending",
+        },
+        {
+          $set: {
+            status: "rejected",
+            rejectedAt: new Date(),
+          },
+        }
+      );
+
+      if (result.modifiedCount !== 1) {
+        const order = await ordersCollection.findOne({
+          _id: new ObjectId(id),
+          vendorId: req.user.id,
+        });
+
+        if (!order) {
+          return res.status(404).json({
+            success: false,
+            message: "Order not found.",
+          });
+        }
+
+        return res.status(409).json({
+          success: false,
+          message: "This order has already been processed.",
+        });
+      }
+
+      res.status(200).json({
+        success: true,
+        message: "Order rejected successfully.",
+      });
+    } catch (error) {
+      console.error("Reject Order Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to reject order.",
+      });
+    }
+  }
+);
+
 // Cancel a pending order
 router.patch(
   "/:id/cancel",
