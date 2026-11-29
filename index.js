@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-
+import wishlistRoutes from "./routes/wishlistRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
 import menuRoutes from "./routes/menuRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
@@ -40,7 +40,7 @@ app.use(async (req, res, next) => {
 app.use("/api/webhooks", webhookRoutes);
 
 app.use(express.json());
-
+app.use("/api/wishlist", wishlistRoutes);
 // Home route
 app.get("/", (req, res) => {
   res.send("PizzaHub Server is Running!");
