@@ -1,20 +1,313 @@
+
 import express from "express";
 import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
 import { verifyToken } from "../middleware/verifyToken.js";
 import { verifyRole } from "../middleware/verifyRole.js";
 import { sendEmail } from "../utils/sendEmail.js";
+
 const router = express.Router();
+
+// ==========================================
+// SAVED DELIVERY ADDRESSES
+// ==========================================
+
+// Get customer's saved addresses
+router.get(
+  "/addresses",
+  verifyToken,
+  verifyRole("customer"),
+  async (req, res) => {
+    try {
+      const db = getDB();
+
+      const addresses = await db
+        .collection("savedAddresses")
+        .find({ customerId: req.user.id })
+        .sort({ isDefault: -1, createdAt: -1 })
+        .toArray();
+
+      res.status(200).json({
+        success: true,
+        addresses: addresses.map((address) => ({
+          ...address,
+          _id: address._id.toString(),
+        })),
+      });
+    } catch (error) {
+      console.error("Fetch Addresses Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to fetch saved addresses.",
+      });
+    }
+  }
+);
+
+// Save a new address
+router.post(
+  "/addresses",
+  verifyToken,
+  verifyRole("customer"),
+  async (req, res) => {
+    try {
+      const { label, address, isDefault } = req.body;
+
+      if (
+        typeof label !== "string" ||
+        !label.trim() ||
+        typeof address !== "string" ||
+        !address.trim()
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide an address label and delivery address.",
+        });
+      }
+
+      if (label.trim().length > 30 || address.trim().length > 300) {
+        return res.status(400).json({
+          success: false,
+          message: "Address label or delivery address is too long.",
+        });
+      }
+
+      const db = getDB();
+      const collection = db.collection("savedAddresses");
+
+      const customerId = req.user.id;
+
+      const existingCount = await collection.countDocuments({
+        customerId,
+      });
+
+      // First saved address automatically becomes the default
+      const shouldBeDefault = Boolean(isDefault) || existingCount === 0;
+
+      if (shouldBeDefault) {
+        await collection.updateMany(
+          { customerId },
+          { $set: { isDefault: false } }
+        );
+      }
+
+      const newAddress = {
+        customerId,
+        label: label.trim(),
+        address: address.trim(),
+        isDefault: shouldBeDefault,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      const result = await collection.insertOne(newAddress);
+
+      res.status(201).json({
+        success: true,
+        message: "Address saved successfully.",
+        address: {
+          ...newAddress,
+          _id: result.insertedId.toString(),
+        },
+      });
+    } catch (error) {
+      console.error("Save Address Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to save address.",
+      });
+    }
+  }
+);
+
+// Update a saved address
+router.patch(
+  "/addresses/:id",
+  verifyToken,
+  verifyRole("customer"),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { label, address, isDefault } = req.body;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid address ID.",
+        });
+      }
+
+      if (
+        label !== undefined &&
+        (typeof label !== "string" || !label.trim() || label.trim().length > 30)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide a valid address label.",
+        });
+      }
+
+      if (
+        address !== undefined &&
+        (typeof address !== "string" ||
+          !address.trim() ||
+          address.trim().length > 300)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide a valid delivery address.",
+        });
+      }
+
+      if (
+        isDefault !== undefined &&
+        typeof isDefault !== "boolean"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid default address value.",
+        });
+      }
+
+      const db = getDB();
+      const collection = db.collection("savedAddresses");
+      const customerId = req.user.id;
+
+      const existingAddress = await collection.findOne({
+        _id: new ObjectId(id),
+        customerId,
+      });
+
+      if (!existingAddress) {
+        return res.status(404).json({
+          success: false,
+          message: "Address not found.",
+        });
+      }
+
+      const updates = {
+        updatedAt: new Date(),
+      };
+
+      if (label !== undefined) updates.label = label.trim();
+      if (address !== undefined) updates.address = address.trim();
+
+      if (isDefault === true) {
+        await collection.updateMany(
+          { customerId },
+          { $set: { isDefault: false } }
+        );
+
+        updates.isDefault = true;
+      } else if (isDefault === false) {
+        updates.isDefault = false;
+      }
+
+      await collection.updateOne(
+        {
+          _id: new ObjectId(id),
+          customerId,
+        },
+        { $set: updates }
+      );
+
+      const updatedAddress = await collection.findOne({
+        _id: new ObjectId(id),
+        customerId,
+      });
+
+      res.status(200).json({
+        success: true,
+        message: "Address updated successfully.",
+        address: {
+          ...updatedAddress,
+          _id: updatedAddress._id.toString(),
+        },
+      });
+    } catch (error) {
+      console.error("Update Address Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to update address.",
+      });
+    }
+  }
+);
+
+// Delete a saved address
+router.delete(
+  "/addresses/:id",
+  verifyToken,
+  verifyRole("customer"),
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid address ID.",
+        });
+      }
+
+      const db = getDB();
+      const collection = db.collection("savedAddresses");
+      const customerId = req.user.id;
+
+      const existingAddress = await collection.findOne({
+        _id: new ObjectId(id),
+        customerId,
+      });
+
+      if (!existingAddress) {
+        return res.status(404).json({
+          success: false,
+          message: "Address not found.",
+        });
+      }
+
+      await collection.deleteOne({
+        _id: new ObjectId(id),
+        customerId,
+      });
+
+      // Promote another address if the default was deleted
+      if (existingAddress.isDefault) {
+        const nextAddress = await collection.findOne(
+          { customerId },
+          { sort: { createdAt: -1 } }
+        );
+
+        if (nextAddress) {
+          await collection.updateOne(
+            { _id: nextAddress._id, customerId },
+            { $set: { isDefault: true, updatedAt: new Date() } }
+          );
+        }
+      }
+
+      res.status(200).json({
+        success: true,
+        message: "Address deleted successfully.",
+      });
+    } catch (error) {
+      console.error("Delete Address Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to delete address.",
+      });
+    }
+  }
+);
 
 // Place a new order
 router.post("/", verifyToken, verifyRole("customer"), async (req, res) => {
   try {
-    const {
-      itemId,
-      deliveryDate,
-      deliveryAddress,
-      message,
-    } = req.body;
+    const { itemId, deliveryDate, deliveryAddress, message } = req.body;
 
     // Validate required fields
     if (
@@ -170,6 +463,74 @@ router.get(
       res.status(500).json({
         success: false,
         message: "Failed to fetch your orders.",
+      });
+    }
+  }
+);
+
+// Get achievements for the logged-in customer
+router.get(
+  "/achievements/my",
+  verifyToken,
+  verifyRole("customer"),
+  async (req, res) => {
+    try {
+      const db = getDB();
+      const customerId = req.user.id;
+
+      const orders = await db
+        .collection("orders")
+        .find({ customerId })
+        .toArray();
+
+      const reviewsCount = await db
+        .collection("reviews")
+        .countDocuments({ customerId });
+
+      // Exclude cancelled and rejected orders
+      const validOrders = orders.filter(
+        (order) =>
+          order.status !== "cancelled" &&
+          order.status !== "rejected"
+      );
+
+      // Count different pizzas ordered
+      const uniquePizzas = new Set(
+        validOrders
+          .filter((order) => order.itemId)
+          .map((order) => order.itemId.toString())
+      );
+
+      // Get today's date in Bangladesh timezone
+      const today = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Dhaka",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+
+      // Count completed orders
+      const completedOrders = orders.filter(
+        (order) =>
+          order.status === "accepted" &&
+          order.deliveryDate < today
+      ).length;
+
+      res.status(200).json({
+        success: true,
+        achievements: {
+          totalOrders: validOrders.length,
+          differentPizzas: uniquePizzas.size,
+          completedOrders,
+          reviewsCount,
+        },
+      });
+    } catch (error) {
+      console.error("Fetch Achievements Error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Failed to fetch achievements.",
       });
     }
   }
