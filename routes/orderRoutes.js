@@ -3,7 +3,7 @@ import { ObjectId } from "mongodb";
 import { getDB } from "../config/db.js";
 import { verifyToken } from "../middleware/verifyToken.js";
 import { verifyRole } from "../middleware/verifyRole.js";
-
+import { sendEmail } from "../utils/sendEmail.js";
 const router = express.Router();
 
 // Place a new order
@@ -292,6 +292,48 @@ router.patch(
         });
       }
 
+      // Send acceptance email
+      try {
+        const order = await ordersCollection.findOne({
+          _id: new ObjectId(id),
+        });
+
+        let customer = null;
+
+        if (ObjectId.isValid(order.customerId)) {
+          customer = await db.collection("user").findOne({
+            _id: new ObjectId(order.customerId),
+          });
+        }
+
+        if (!customer) {
+          customer = await db.collection("user").findOne({
+            _id: order.customerId,
+          });
+        }
+
+        if (customer?.email) {
+          await sendEmail({
+            to: customer.email,
+            subject: "Your PizzaHub Order Has Been Accepted!",
+            html: `
+              <h2>Great news, ${customer.name || "Customer"}!</h2>
+              <p>Your order has been accepted by the vendor.</p>
+              <h3>Order Details</h3>
+              <p><strong>Item:</strong> ${order.itemName}</p>
+              <p><strong>Delivery Date:</strong> ${order.deliveryDate}</p>
+              <p><strong>Delivery Address:</strong> ${order.deliveryAddress}</p>
+              <p><strong>Status:</strong> Accepted</p>
+              <p>Thank you for ordering with PizzaHub!</p>
+            `,
+          });
+        } else {
+          console.error("Customer email not found for order:", id);
+        }
+      } catch (emailError) {
+        console.error("Acceptance Email Error:", emailError);
+      }
+
       res.status(200).json({
         success: true,
         message: "Order accepted successfully.",
@@ -357,6 +399,47 @@ router.patch(
           success: false,
           message: "This order has already been processed.",
         });
+      }
+
+      // Send rejection email
+      try {
+        const order = await ordersCollection.findOne({
+          _id: new ObjectId(id),
+        });
+
+        let customer = null;
+
+        if (ObjectId.isValid(order.customerId)) {
+          customer = await db.collection("user").findOne({
+            _id: new ObjectId(order.customerId),
+          });
+        }
+
+        if (!customer) {
+          customer = await db.collection("user").findOne({
+            _id: order.customerId,
+          });
+        }
+
+        if (customer?.email) {
+          await sendEmail({
+            to: customer.email,
+            subject: "Update About Your PizzaHub Order",
+            html: `
+              <h2>Hello, ${customer.name || "Customer"}.</h2>
+              <p>Unfortunately, your order could not be accepted by the vendor.</p>
+              <h3>Order Details</h3>
+              <p><strong>Item:</strong> ${order.itemName}</p>
+              <p><strong>Delivery Date:</strong> ${order.deliveryDate}</p>
+              <p><strong>Status:</strong> Rejected</p>
+              <p>We apologize for the inconvenience. You can browse PizzaHub for other available items.</p>
+            `,
+          });
+        } else {
+          console.error("Customer email not found for order:", id);
+        }
+      } catch (emailError) {
+        console.error("Rejection Email Error:", emailError);
       }
 
       res.status(200).json({
